@@ -49,6 +49,8 @@ class _HomeState extends State<Home> {
   bool fullscreen = false, failed = false;
   int revision = 0;
   bool soundOff = true;
+  final websites = {'TikTok': true, 'Instagram': false};
+  bool browser = false;
   Map<Object?, Object?>? clip;
   bool get isClip =>
       video != null && !Uri.parse(video!).host.endsWith('youtube.com');
@@ -64,6 +66,8 @@ class _HomeState extends State<Home> {
           open(call.arguments);
         case 'fullscreen':
           setState(() => fullscreen = call.arguments);
+        case 'profileWebsite':
+          if (isClip) setState(() => browser = true);
         case 'clip':
           if (isClip) setState(() => clip = call.arguments);
         case 'sound':
@@ -77,6 +81,13 @@ class _HomeState extends State<Home> {
           setState(() => failed = true);
       }
     });
+    loadPreferences();
+  }
+
+  Future<void> loadPreferences() async {
+    final saved = await bridge.invokeMapMethod<String, bool>('websites');
+    if (!mounted) return;
+    if (saved != null) websites.addAll(saved);
     bridge.invokeMethod<String>('initial').then((link) {
       if (mounted && link != null && revision == 0) open(link);
     });
@@ -97,6 +108,10 @@ class _HomeState extends State<Home> {
       fullscreen = failed = false;
       source = text;
       video = videoUrl(text);
+      browser =
+          websites[video?.startsWith('https://www.instagram.com/') == true
+              ? 'Instagram'
+              : 'TikTok']!;
       error = video == null
           ? 'Use a YouTube, Instagram or TikTok video link.'
           : null;
@@ -122,15 +137,40 @@ class _HomeState extends State<Home> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
           title: const Text('Preferences'),
-          content: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Start muted'),
-            subtitle: const Text('Applies to new videos and music tracks.'),
-            value: startMuted,
-            onChanged: (value) {
-              update(() => startMuted = value);
-              bridge.invokeMethod('setMuted', value);
-            },
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Start muted'),
+                subtitle: const Text('Applies to new videos and music tracks.'),
+                value: startMuted,
+                onChanged: (value) {
+                  update(() => startMuted = value);
+                  bridge.invokeMethod('setMuted', value);
+                },
+              ),
+              const Divider(),
+              for (final platform in websites.keys)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(platform),
+                  subtitle: Text(
+                    websites[platform]!
+                        ? 'Website in ReMedia'
+                        : 'Embedded player',
+                  ),
+                  value: websites[platform]!,
+                  onChanged: (value) {
+                    update(() => websites[platform] = value);
+                    bridge.invokeMethod('setWebsites', websites);
+                  },
+                ),
+              const Text(
+                'Turn on to open the website. Changes apply to the next link.',
+              ),
+            ],
           ),
           actions: [
             TextButton(
@@ -192,6 +232,7 @@ class _HomeState extends State<Home> {
               key: ValueKey(revision),
               url: video!,
               state: clip,
+              browser: browser,
               muted: soundOff,
               failed: failed,
               close: back,

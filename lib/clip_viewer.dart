@@ -5,6 +5,7 @@ class ClipViewer extends StatelessWidget {
   const ClipViewer({
     super.key,
     required this.url,
+    required this.browser,
     required this.state,
     required this.muted,
     required this.failed,
@@ -15,7 +16,7 @@ class ClipViewer extends StatelessWidget {
 
   final String url;
   final Map<Object?, Object?>? state;
-  final bool muted, failed;
+  final bool muted, failed, browser;
   final VoidCallback close, retry;
   final MethodChannel channel;
 
@@ -32,7 +33,6 @@ class ClipViewer extends StatelessWidget {
     final platform = Uri.parse(url).host.endsWith('tiktok.com')
         ? 'TikTok'
         : 'Instagram';
-    final browser = platform == 'TikTok';
     final focused = state?['focused'] == true;
     const ink = Color(0xB3090D14);
     return ColoredBox(
@@ -49,11 +49,11 @@ class ClipViewer extends StatelessWidget {
                 : EdgeInsets.zero,
             child: AndroidView(
               viewType: 'video',
-              creationParams: url,
+              creationParams: {'url': url, 'browser': browser},
               creationParamsCodec: const StandardMessageCodec(),
             ),
           ),
-          if (!ready && !failed && platform != 'TikTok')
+          if (!ready && !failed && !browser)
             const IgnorePointer(
               child: Center(child: CircularProgressIndicator()),
             ),
@@ -148,7 +148,11 @@ class ClipViewer extends StatelessWidget {
                         icon: const Icon(Icons.arrow_back),
                       ),
                       if (browser && !failed && !ready)
-                        const Expanded(child: Center(child: Text('tiktok.com')))
+                        Expanded(
+                          child: Center(
+                            child: Text('${platform.toLowerCase()}.com'),
+                          ),
+                        )
                       else
                         const Spacer(),
                       if (browser &&
@@ -157,7 +161,7 @@ class ClipViewer extends StatelessWidget {
                         IconButton(
                           tooltip: ready
                               ? (focused ? 'Show website' : 'Full screen')
-                              : 'Reload TikTok',
+                              : 'Reload $platform',
                           onPressed: ready
                               ? () =>
                                     channel.invokeMethod('focusClip', !focused)

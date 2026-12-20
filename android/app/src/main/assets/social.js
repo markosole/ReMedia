@@ -1,23 +1,46 @@
 (defaultMuted => {
   const tiktok = location.hostname.endsWith('tiktok.com');
-  if (window.reMediaState || window !== top) return;
+  if (window.reMediaState) return;
+  const player = tiktok && /^\/player\/v1\/\d+/.test(location.pathname);
+  const inside = window !== top;
+  if (inside && !player) return;
+  const instagramWeb = !tiktok && !location.pathname.endsWith('/embed/');
+  const website = !player && (tiktok || instagramWeb);
   const post = () => location.pathname.match(/^\/@([\w.]+)\/video\/(\d{15,22})\/?$/);
   function current() {
-    if (!tiktok) return document.querySelector('video');
+    if (instagramWeb) {
+      if (!/^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/[\w-]+\/?$/.test(location.pathname)) return null;
+      return Array.from(document.querySelectorAll('video')).find(v => {
+        const rect = v.getBoundingClientRect();
+        return rect.width > innerWidth * .4 && rect.top < innerHeight / 2 && rect.bottom > innerHeight / 2;
+      });
+    }
+    if (!tiktok || player) return document.querySelector('video');
     // Login animations and recommended posts also have video elements.
     const match = post();
     if (!match) return null;
     return document.querySelector('[id^="xgwrapper-"][id$="-' + match[2] + '"] video');
   }
   let prepared, speed = 1, creator = '', bootAttempts = 0;
+  // Some sites restore their own audio preference after the first frame.
+  // Respect the app setting until the user interacts with the player.
+  let starting = true;
+  document.addEventListener('pointerdown', () => { starting = false; },true);
+  document.addEventListener('volumechange', event => {
+    if (website && starting && defaultMuted && event.target === prepared && !prepared.muted)
+      prepared.muted = true;
+  },true);
   function setup() {
     const v = current();
-    if (!creator && !tiktok) {
-      const link = document.querySelector('a.Username, a.Avatar');
-      if (link) creator = new URL(link.href).pathname.split('/')[1];
+    if (!creator && !tiktok && !website) {
+      const link = document.querySelector('a.Username') || document.querySelector('a.Avatar');
+      if (link) {
+        const path = new URL(link.href).pathname.split('/');
+        creator = path[1]==='stories' ? path[2] : path[1];
+      }
     }
     if (!v) {
-      if (!tiktok && bootAttempts++ < 15) {
+      if (!tiktok && !website && bootAttempts++ < 15) {
         const play = document.querySelector('.EmbedFrame [aria-label*="Play" i], .EmbedFrame [role="button"], .EmbedFrame button');
         if (play) play.click();
       }
@@ -27,9 +50,9 @@
       prepared = v;
       v.muted = defaultMuted;
       v.playsInline = true;
-      if (!tiktok) v.controls = false;
+      if (!website) v.controls = false;
       v.loop = true;
-      if (!tiktok) {
+      if (!tiktok && !website) {
         // Keep the original media element attached so the embed can supply its stream.
         const style = document.createElement('style');
         style.textContent = 'html,body{background:black!important;overflow:hidden!important} body *{visibility:hidden!important} body video{visibility:visible!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;z-index:2147483647!important;transform:none!important}';
@@ -45,9 +68,9 @@
     if (v.playbackRate !== speed) v.playbackRate = speed;
   }
 
-  // Keep the original stream attached to TikTok's player. Removing the
+  // Keep the original stream attached to the website. Removing the
   // marker restores the website without reloading or seeking the clip.
-  if (tiktok) {
+  if (website) {
     window.reMediaFullscreen = enabled => {
       const v = current();
       if (!v) return;
@@ -77,7 +100,7 @@
     };
   }
   window.reMediaMedia = current;
-  window.reMediaMute = muted => { if (current()) current().muted=muted; };
+  window.reMediaMute = muted => { starting = false; if (current()) current().muted=muted; };
   window.reMediaSpeed = rate => {
     if (![0.5,0.75,1,1.25,1.5,2].includes(rate)) return;
     speed=rate;
@@ -87,14 +110,25 @@
     setup();
     const v = current();
     if (!v) return null;
-    if (tiktok) {
+    if (website) {
       if (!v.videoWidth || v.readyState < 2) return null;
-      creator = post()[1];
+      if (tiktok) creator = post()[1];
     }
-    return {focused:tiktok && v.hasAttribute('data-remedia'),canFocus:tiktok && window.CSS?.supports('selector(:has(video))'),
+    return {focused:website && v.hasAttribute('data-remedia'),canFocus:website && window.CSS?.supports('selector(:has(video))'),
       title:creator ? '@'+creator : (tiktok?'TikTok':'Instagram'),creator,
       position:Math.round(v.currentTime*1000),duration:Math.round(v.duration*1000),
       playing:!v.paused && !v.ended, ended:v.ended, muted:v.muted, rate:v.playbackRate};
   };
   document.addEventListener('loadedmetadata',setup,true);
+  if (inside) {
+    const host = 'https://appassets.androidplatform.net';
+    window.addEventListener('message',e=>{
+      if (e.origin===host && e.source===parent && e.data?.type==='remedia-speed')
+        window.reMediaSpeed(e.data.value);
+    });
+    setInterval(()=>{
+      const state=window.reMediaState();
+      if (state) parent.postMessage({type:'remedia-state',value:state},host);
+    },300);
+  }
 })(DEFAULT_MUTED);

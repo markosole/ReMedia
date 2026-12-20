@@ -44,6 +44,17 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, "remedia")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "websites" -> result.success(mapOf(
+                    "TikTok" to preferences.getBoolean("TikTok",true),
+                    "Instagram" to preferences.getBoolean("Instagram",false)))
+                "setWebsites" -> {
+                    val edit = preferences.edit()
+                    for (key in listOf("TikTok","Instagram")) {
+                        call.argument<Boolean>(key)?.let { edit.putBoolean(key,it) }
+                    }
+                    edit.apply()
+                    result.success(null)
+                }
                 "muted" -> result.success(preferences.getBoolean("muted", true))
                 "setMuted" -> {
                     preferences.edit().putBoolean("muted", call.arguments == true).apply()
@@ -77,7 +88,8 @@ class MainActivity : FlutterActivity() {
         engine.platformViewsController.registry.registerViewFactory("video",
             object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
                 override fun create(context: Context, id: Int, args: Any?) =
-                    Player(context, args as String).also { player = it }
+                    (if (args is Map<*,*>) Player(context,args["url"] as String,args["browser"] == true)
+                    else Player(context,args as String,false)).also { player = it }
             })
     }
 
@@ -86,7 +98,7 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private inner class Player(context: Context, url: String) : PlatformView, PlaybackService.Controller {
+    private inner class Player(context: Context, url: String, private var browser: Boolean) : PlatformView, PlaybackService.Controller {
         val frame = FrameLayout(context)
         val web: WebView = object : WebView(context) {
             override fun onWindowVisibilityChanged(visibility: Int) {
@@ -121,7 +133,9 @@ class MainActivity : FlutterActivity() {
             val path = if (provider == "tiktok.com") "@$creator" else "$creator/"
             val link = Uri.parse("https://www.$provider/$path")
             if (provider == "tiktok.com") {
-                clearTikTok()
+                browser = true
+                channel.invokeMethod("profileWebsite",null)
+                clearWebsiteState()
                 web.loadUrl(link.toString())
                 return true
             }
@@ -129,13 +143,21 @@ class MainActivity : FlutterActivity() {
                 .recoverCatching { startActivity(Intent(Intent.ACTION_VIEW, link)) }.isSuccess
         }
 
+        private fun loadTikTokEmbed(path: String): Boolean {
+            val match = Regex("^/@([a-zA-Z0-9._]+)/video/([0-9]{15,22})/?$").matchEntire(path) ?: return false
+            creator = match.groupValues[1]
+            val page = assets.open("tiktok.html").bufferedReader().use { it.readText() }
+                .replace("VIDEO_ID", match.groupValues[2]).replace("DEFAULT_MUTED", muted.toString())
+            web.loadDataWithBaseURL("https://appassets.androidplatform.net/",page,"text/html","UTF-8",null)
+            return true
+        }
         private val blockedRequests = AtomicInteger()
         private val handler = Handler(Looper.getMainLooper())
         private var soundOff: Boolean? = null
         private var failed = false
         private var loaded = false
-        private fun clearTikTok() {
-            if (provider != "tiktok.com" || !loaded) return
+        private fun clearWebsiteState() {
+            if (!browser || !loaded) return
             loaded = false
             creator = ""
             PlaybackService.detach(applicationContext,this)
@@ -166,7 +188,7 @@ class MainActivity : FlutterActivity() {
                                 return@evaluateJavascript
                             }
                             if (data.optBoolean("playing") || data.optLong("duration")>0) loaded=true
-                            if (provider=="instagram.com" || provider=="tiktok.com") {
+                            if (provider=="instagram.com" || browser) {
                                 val name = data.optString("creator")
                                 if (username.matches(name)) creator=name
                             }
@@ -180,7 +202,7 @@ class MainActivity : FlutterActivity() {
                         data.put("requests", blockedRequests.get())
                         if (data.optBoolean("ended")) PlaybackService.detach(applicationContext,this@Player)
                         else PlaybackService.update(applicationContext,this@Player,data)
-                    } else clearTikTok()
+                    } else clearWebsiteState()
                 }
                 handler.postDelayed(this, if (provider == "youtube.com") 750L else 350L)
             }
@@ -246,7 +268,8 @@ class MainActivity : FlutterActivity() {
                         host.endsWith(".youtube.com") || host == "consent.google.com")
                     if (host !in hosts) return true
                     val path = uri.path.orEmpty()
-                    if (provider=="tiktok.com") return false
+                    if (browser) return false
+                    if (provider=="tiktok.com") return loadTikTokEmbed(path)
                     val id = Regex("^/(?:[A-Za-z0-9._]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]{5,64})/?$")
                         .matchEntire(path)?.groupValues?.get(1) ?: return false
                     original = Uri.parse("https://www.instagram.com/p/$id/")
@@ -271,9 +294,11 @@ class MainActivity : FlutterActivity() {
                 }
             }
             player?.let { PlaybackService.detach(applicationContext, it) }
-            web.loadUrl(url)
+            if (provider != "tiktok.com" || browser || !loadTikTokEmbed(original.path.orEmpty())) {
+                web.loadUrl(if (provider=="instagram.com" && browser) original.toString() else url)
+            }
             handler.post(poll)
-            if (provider == "instagram.com") handler.postDelayed({ if (!loaded) failure() }, 20000)
+            if (!browser && provider != "youtube.com") handler.postDelayed({ if (!loaded && !browser) failure() }, 20000)
         }
         override fun getView(): View = frame
         override fun dispose() {
