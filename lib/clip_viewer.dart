@@ -32,22 +32,32 @@ class ClipViewer extends StatelessWidget {
     final platform = Uri.parse(url).host.endsWith('tiktok.com')
         ? 'TikTok'
         : 'Instagram';
+    final browser = platform == 'TikTok';
+    final focused = state?['focused'] == true;
     const ink = Color(0xB3090D14);
     return ColoredBox(
       color: Colors.black,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          AndroidView(
-            viewType: 'video',
-            creationParams: url,
-            creationParamsCodec: const StandardMessageCodec(),
+          Padding(
+            padding: browser && !failed && !focused
+                ? EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top + 64,
+                    bottom: MediaQuery.paddingOf(context).bottom,
+                  )
+                : EdgeInsets.zero,
+            child: AndroidView(
+              viewType: 'video',
+              creationParams: url,
+              creationParamsCodec: const StandardMessageCodec(),
+            ),
           ),
-          if (!ready && !failed)
+          if (!ready && !failed && platform != 'TikTok')
             const IgnorePointer(
               child: Center(child: CircularProgressIndicator()),
             ),
-          if (ready && !failed)
+          if ((!browser || focused) && ready && !failed)
             Semantics(
               button: true,
               label: playing ? 'Pause' : 'Play',
@@ -93,23 +103,26 @@ class ClipViewer extends StatelessWidget {
                         ),
                       ),
                     ),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                      ),
-                      onPressed: () async {
-                        final ok = await channel.invokeMethod<bool>('original');
-                        if (context.mounted && ok != true) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Could not open $platform.'),
-                            ),
+                    if (platform == 'Instagram')
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                        ),
+                        onPressed: () async {
+                          final ok = await channel.invokeMethod<bool>(
+                            'original',
                           );
-                        }
-                      },
-                      icon: const Icon(Icons.open_in_new),
-                      label: Text('Open in $platform'),
-                    ),
+                          if (context.mounted && ok != true) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not open $platform.'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.open_in_new),
+                        label: Text('Open in $platform'),
+                      ),
                     TextButton(
                       onPressed: retry,
                       child: const Text('Try again'),
@@ -134,7 +147,29 @@ class ClipViewer extends StatelessWidget {
                         ),
                         icon: const Icon(Icons.arrow_back),
                       ),
-                      const Spacer(),
+                      if (browser && !failed && !ready)
+                        const Expanded(child: Center(child: Text('tiktok.com')))
+                      else
+                        const Spacer(),
+                      if (browser &&
+                          !failed &&
+                          (!ready || state?['canFocus'] == true))
+                        IconButton(
+                          tooltip: ready
+                              ? (focused ? 'Show website' : 'Full screen')
+                              : 'Reload TikTok',
+                          onPressed: ready
+                              ? () =>
+                                    channel.invokeMethod('focusClip', !focused)
+                              : retry,
+                          icon: Icon(
+                            ready
+                                ? (focused
+                                      ? Icons.fullscreen_exit
+                                      : Icons.fullscreen)
+                                : Icons.refresh,
+                          ),
+                        ),
                       if (ready && !failed)
                         DecoratedBox(
                           decoration: BoxDecoration(
@@ -143,6 +178,15 @@ class ClipViewer extends StatelessWidget {
                           ),
                           child: Row(
                             children: [
+                              if (browser)
+                                IconButton(
+                                  tooltip: playing ? 'Pause' : 'Play',
+                                  onPressed: () =>
+                                      channel.invokeMethod('togglePlay'),
+                                  icon: Icon(
+                                    playing ? Icons.pause : Icons.play_arrow,
+                                  ),
+                                ),
                               PopupMenuButton<double>(
                                 tooltip: 'Playback speed',
                                 initialValue: speed,
@@ -200,53 +244,54 @@ class ClipViewer extends StatelessWidget {
                     ],
                   ),
                   const Spacer(),
-                  Row(
-                    children: [
-                      if (creator.isNotEmpty)
-                        Flexible(
-                          child: TextButton.icon(
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              backgroundColor: ink,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
+                  if (!browser || focused)
+                    Row(
+                      children: [
+                        if (creator.isNotEmpty)
+                          Flexible(
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                backgroundColor: ink,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final ok = await channel.invokeMethod<bool>(
+                                  'profile',
+                                );
+                                if (context.mounted && ok != true) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Could not open this profile.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.person_outline_rounded),
+                              label: Text(
+                                '@$creator',
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            onPressed: () async {
-                              final ok = await channel.invokeMethod<bool>(
-                                'profile',
-                              );
-                              if (context.mounted && ok != true) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Could not open this profile.',
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.person_outline_rounded),
-                            label: Text(
-                              '@$creator',
-                              overflow: TextOverflow.ellipsis,
+                          )
+                        else
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: ink,
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(platform),
                             ),
                           ),
-                        )
-                      else
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: ink,
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Text(platform),
-                          ),
-                        ),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
             ),

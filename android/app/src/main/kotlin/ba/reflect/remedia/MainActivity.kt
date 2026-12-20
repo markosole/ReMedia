@@ -66,6 +66,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "original" -> result.success(player?.openOriginal() == true)
                 "profile" -> result.success(player?.openProfile() == true)
+                "focusClip" -> {
+                    player?.command("window.reMediaFullscreen?.(${call.arguments == true})")
+                    result.success(null)
+                }
                 "exitFullscreen" -> result.success(player?.exitFullscreen() == true)
                 else -> result.notImplemented()
             }
@@ -104,31 +108,25 @@ class MainActivity : FlutterActivity() {
             .replace("DEFAULT_MUTED", muted.toString())
         private var creator = ""
         private var original = Uri.parse(url.removeSuffix("embed/"))
-        private val nativeApp = if (provider == "tiktok.com") "com.zhiliaoapp.musically" else "com.instagram.android"
+        private val nativeApp = "com.instagram.android"
         fun openOriginal(): Boolean {
-            if (provider == "youtube.com") return false
+            if (provider != "instagram.com") return false
             // Explicit packages avoid sending the same link back into ReMedia.
             return runCatching { startActivity(Intent(Intent.ACTION_VIEW,original).setPackage(nativeApp)) }.isSuccess
         }
         private val username = Regex("[A-Za-z0-9_][A-Za-z0-9_.]{0,29}")
-        private val tikPath = Regex("^/@([a-zA-Z0-9._]+)/video/([0-9]{15,22})/?$")
         fun openProfile(): Boolean {
             if (!username.matches(creator) || provider == "youtube.com") return false
             command("v.pause()")
             val path = if (provider == "tiktok.com") "@$creator" else "$creator/"
             val link = Uri.parse("https://www.$provider/$path")
+            if (provider == "tiktok.com") {
+                clearTikTok()
+                web.loadUrl(link.toString())
+                return true
+            }
             return runCatching { startActivity(Intent(Intent.ACTION_VIEW, link).setPackage(nativeApp)) }
                 .recoverCatching { startActivity(Intent(Intent.ACTION_VIEW, link)) }.isSuccess
-        }
-
-        private fun loadTikTok(match: MatchResult) {
-            creator = match.groupValues[1]
-            val id = match.groupValues[2]
-            original = Uri.parse("https://www.tiktok.com/@$creator/video/$id")
-            require(id.matches(Regex("[0-9]{15,22}")))
-            val page = assets.open("tiktok.html").bufferedReader().use { it.readText() }
-                .replace("VIDEO_ID", id).replace("DEFAULT_MUTED", muted.toString())
-            web.loadDataWithBaseURL("https://appassets.androidplatform.net/",page,"text/html","UTF-8",null)
         }
 
         private val blockedRequests = AtomicInteger()
@@ -136,6 +134,13 @@ class MainActivity : FlutterActivity() {
         private var soundOff: Boolean? = null
         private var failed = false
         private var loaded = false
+        private fun clearTikTok() {
+            if (provider != "tiktok.com" || !loaded) return
+            loaded = false
+            creator = ""
+            PlaybackService.detach(applicationContext,this)
+            channel.invokeMethod("clip", null)
+        }
         private fun failure() {
             if (player !== this || failed) return
             failed = true
@@ -148,7 +153,8 @@ class MainActivity : FlutterActivity() {
             override fun run() {
                 if (player !== this@Player) return
                 web.evaluateJavascript("window.reMediaState?.()") { raw ->
-                    if (!failed && player === this@Player && raw != null && raw.startsWith("{")) {
+                    if (failed || player !== this@Player) return@evaluateJavascript
+                    if (raw != null && raw.startsWith("{")) {
                         val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
                         if (soundOff != data.optBoolean("muted")) {
                             soundOff = data.optBoolean("muted")
@@ -160,12 +166,13 @@ class MainActivity : FlutterActivity() {
                                 return@evaluateJavascript
                             }
                             if (data.optBoolean("playing") || data.optLong("duration")>0) loaded=true
-                            if (provider=="instagram.com") {
+                            if (provider=="instagram.com" || provider=="tiktok.com") {
                                 val name = data.optString("creator")
                                 if (username.matches(name)) creator=name
                             }
                             if (creator.isNotEmpty()) data.put("title", "@$creator")
                             channel.invokeMethod("clip", mapOf(
+                                "focused" to data.optBoolean("focused"), "canFocus" to data.optBoolean("canFocus"),
                                 "creator" to creator, "playing" to data.optBoolean("playing"),
                                 "rate" to data.optDouble("rate",1.0), "position" to data.optLong("position"),
                                 "duration" to data.optLong("duration")))
@@ -173,7 +180,7 @@ class MainActivity : FlutterActivity() {
                         data.put("requests", blockedRequests.get())
                         if (data.optBoolean("ended")) PlaybackService.detach(applicationContext,this@Player)
                         else PlaybackService.update(applicationContext,this@Player,data)
-                    }
+                    } else clearTikTok()
                 }
                 handler.postDelayed(this, if (provider == "youtube.com") 750L else 350L)
             }
@@ -208,6 +215,12 @@ class MainActivity : FlutterActivity() {
                 allowFileAccess = false
                 allowContentAccess = false
                 mediaPlaybackRequiresUserGesture = false
+                if (provider == "tiktok.com") {
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    userAgentString = userAgentString.substringBefore("(") + "(X11; Linux x86_64)" +
+                        userAgentString.substringAfter(")").replace("Version/4.0 ", "").replace(" Mobile ", " ")
+                }
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(web,script,
@@ -233,11 +246,7 @@ class MainActivity : FlutterActivity() {
                         host.endsWith(".youtube.com") || host == "consent.google.com")
                     if (host !in hosts) return true
                     val path = uri.path.orEmpty()
-                    if (provider=="tiktok.com") {
-                        val match = tikPath.matchEntire(path) ?: return false
-                        loadTikTok(match)
-                        return true
-                    }
+                    if (provider=="tiktok.com") return false
                     val id = Regex("^/(?:[A-Za-z0-9._]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]{5,64})/?$")
                         .matchEntire(path)?.groupValues?.get(1) ?: return false
                     original = Uri.parse("https://www.instagram.com/p/$id/")
@@ -262,11 +271,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
             player?.let { PlaybackService.detach(applicationContext, it) }
-            val direct = if (provider == "tiktok.com") tikPath.matchEntire(Uri.parse(url).path.orEmpty()) else null
-            if (direct != null) loadTikTok(direct)
-            else web.loadUrl(url)
+            web.loadUrl(url)
             handler.post(poll)
-            if (provider != "youtube.com") handler.postDelayed({ if (!loaded) failure() }, 20000)
+            if (provider == "instagram.com") handler.postDelayed({ if (!loaded) failure() }, 20000)
         }
         override fun getView(): View = frame
         override fun dispose() {

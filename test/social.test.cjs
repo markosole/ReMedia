@@ -5,28 +5,32 @@ const vm = require('node:vm');
 const assets = __dirname + '/../android/app/src/main/assets/';
 const script = fs.readFileSync(assets+'social.js','utf8');
 
-function embed(tiktok) {
-  const v = {paused:true,duration:20,playbackRate:1,currentTime:1,
+function player(tiktok, inside=false) {
+  const v = {hasAttribute(name){return this[name]===true;},
+    toggleAttribute(name,value){this[name]=value;},paused:true,duration:20,playbackRate:1,currentTime:1,
     play() {this.paused=false;return Promise.resolve();}};
-  const listeners={};
+  const id='6718335390845095173';
+  const selector='[id^="xgwrapper-"][id$="-'+id+'"] video';
+  v.videoWidth=720;
+  v.readyState=3;
   const page=vm.createContext({
     DEFAULT_MUTED:true,URL,parent:{postMessage(){}},setInterval(){},
-    location:{hostname:tiktok?'www.tiktok.com':'www.instagram.com',pathname:tiktok?'/player/v1/123':'/p/abc/embed/'},
+    location:{hostname:tiktok?'www.tiktok.com':'www.instagram.com',pathname:tiktok?'/@scout2015/video/'+id:'/p/abc/embed/'},
     document:{
-      querySelector:s=>s==='video'?v:{href:'https://www.instagram.com/creator/'},
-      head:{append(){}},createElement:()=>({}),
-      addEventListener:(event,fn)=>listeners[event]=fn,
+      querySelector:s=>tiktok?(s===selector?v:null):s==='video'?v:{href:'https://www.instagram.com/creator/'},
+      getElementById:()=>null,head:{append(){}},createElement:()=>({}),
+      addEventListener:()=>{},
     },
-    addEventListener:(event,fn)=>listeners[event]=fn,
+    addEventListener:()=>{},
   });
   page.window=page;
-  page.top=tiktok?page.parent:page;
+  page.top=inside?page.parent:page;
   vm.runInContext(script,page);
-  return {page,v,listeners};
+  return {page,v};
 }
 
 test('Instagram starts muted and loops without resuming after a tap to pause',()=>{
-  const {page,v}=embed(false);
+  const {page,v}=player(false);
   const state=page.reMediaState();
   assert.equal(state.creator,'creator');
   assert.ok(state.playing && state.muted && v.loop);
@@ -37,17 +41,29 @@ test('Instagram starts muted and loops without resuming after a tap to pause',()
   assert.equal(v.playbackRate,1.5);
   assert.equal(v.muted,false);
 });
-test('TikTok speed accepts only playback options from the local parent frame',()=>{
-  const {page,v,listeners}=embed(true);
-  page.reMediaState();
-  const event={origin:'https://example.com',source:page.parent,data:{type:'remedia-speed',value:2}};
-  listeners.message(event);
-  assert.equal(v.playbackRate,1);
-  event.origin='https://appassets.androidplatform.net';
-  listeners.message(event);
-  assert.equal(v.playbackRate,2);
-  event.data.value=8;
-  listeners.message(event);
-  assert.equal(v.playbackRate,2);
-  assert.ok(v.loop);
+test('TikTok tracks the requested post and ignores animations and recommendations',()=>{
+  const {page,v}=player(true);
+  assert.equal(page.reMediaState().creator,'scout2015');
+  assert.ok(v.loop && v.muted && !v.paused);
+  page.reMediaSpeed(1.5);
+  page.reMediaSpeed(8);
+  page.reMediaFullscreen(true);
+  assert.equal(page.reMediaState().focused,true);
+  page.reMediaFullscreen(false);
+  assert.equal(page.reMediaState().focused,false);
+  assert.equal(v.playbackRate,1.5);
+  v.paused=true;
+  assert.equal(page.reMediaState().playing,false);
+  page.location.pathname='/@other/video/1234567890123456789';
+  assert.equal(page.reMediaState(),null);
+  page.location.pathname='/login';
+  page.document.querySelector=()=>v;
+  assert.equal(page.reMediaState(),null);
+});
+
+test('TikTok waits for a decoded frame and ignores subframes',()=>{
+  const {page,v}=player(true);
+  v.readyState=1;
+  assert.equal(page.reMediaState(),null);
+  assert.equal(player(true,true).page.reMediaState,undefined);
 });
