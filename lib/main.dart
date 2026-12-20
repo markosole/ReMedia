@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'account_page.dart';
 import 'video.dart';
+import 'animated_lake.dart';
 import 'clip_viewer.dart';
 
 const blue = Color(0xff1479ff),
@@ -151,25 +152,28 @@ class _HomeState extends State<Home> {
                   bridge.invokeMethod('setMuted', value);
                 },
               ),
-              const Divider(),
+              const Divider(color: line, height: 28),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Use embedded player',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
               for (final platform in websites.keys)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(platform),
                   subtitle: Text(
-                    websites[platform]!
-                        ? 'Website in ReMedia'
-                        : 'Embedded player',
+                    websites[platform]! ? 'In-app browser' : 'Embedded player',
                   ),
-                  value: websites[platform]!,
+                  value: !websites[platform]!,
                   onChanged: (value) {
-                    update(() => websites[platform] = value);
+                    update(() => websites[platform] = !value);
                     bridge.invokeMethod('setWebsites', websites);
                   },
                 ),
-              const Text(
-                'Turn on to open the website. Changes apply to the next link.',
-              ),
+              const Text('Turn off to use the in-app browser for new links.'),
             ],
           ),
           actions: [
@@ -321,121 +325,137 @@ class _HomeState extends State<Home> {
     ),
   );
 
-  Widget home() => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Image.asset('assets/icon.png', width: 36),
-                const SizedBox(width: 10),
-                const Text(
-                  'ReMedia',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: -.8,
+  Widget home() => LayoutBuilder(
+    builder: (context, bounds) => Align(
+      alignment: Alignment.topCenter,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 440,
+            minHeight: (bounds.maxHeight - 24).clamp(0, double.infinity),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Image.asset('assets/icon.png', width: 36),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'ReMedia',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -.8,
+                    ),
                   ),
-                ),
-                const Spacer(),
-                const Tooltip(
-                  message: 'YouTube ad filter on. Some ads may still appear.',
-                  triggerMode: TooltipTriggerMode.tap,
-                  child: Icon(Icons.shield_outlined, color: light, size: 19),
-                ),
-                const AccountButton(),
-                settingsButton,
-              ],
-            ),
-            const SizedBox(height: 32),
-            AspectRatio(
-              aspectRatio: 1.8,
-              child: Image.asset('assets/lake.png', excludeFromSemantics: true),
-            ),
-            const SizedBox(height: 28),
-            const Text(
-              'Play a link',
-              style: TextStyle(
-                fontSize: 30,
-                fontWeight: FontWeight.bold,
-                letterSpacing: -.8,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Paste a link from YouTube, YouTube Music, Instagram or TikTok, or share it to ReMedia.',
-              style: TextStyle(fontSize: 16, color: muted, height: 1.45),
-            ),
-            const SizedBox(height: 22),
-            TextField(
-              controller: field,
-              onSubmitted: open,
-              onChanged: (_) {
-                if (error != null) setState(() => error = null);
-              },
-              autocorrect: false,
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.go,
-              decoration: InputDecoration(
-                hintText: 'Video or music link',
-                hintStyle: const TextStyle(color: muted),
-                errorText: error,
-                filled: true,
-                fillColor: surface,
-                prefixIcon: const Icon(Icons.link, color: muted),
-                suffixIcon: IconButton(
-                  tooltip: 'Paste link',
-                  icon: const Icon(
-                    Icons.content_paste_rounded,
-                    color: light,
-                    size: 21,
+                  const Spacer(),
+                  const Tooltip(
+                    message: 'YouTube ad filter on. Some ads may still appear.',
+                    triggerMode: TooltipTriggerMode.tap,
+                    child: Icon(Icons.shield_outlined, color: light, size: 19),
                   ),
-                  onPressed: () async {
-                    final data = await Clipboard.getData('text/plain');
-                    if (mounted) {
-                      setState(() {
-                        field.text = data?.text?.trim() ?? '';
-                        error = field.text.isEmpty
-                            ? 'Copy a video link first.'
-                            : null;
-                      });
-                    }
-                  },
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                  borderSide: const BorderSide(color: line),
-                ),
+                  const AccountButton(),
+                  settingsButton,
+                ],
               ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: () => open(field.text),
-              icon: const Icon(Icons.play_arrow_rounded, size: 25),
-              label: const Text('Play'),
-            ),
-            const SizedBox(height: 28),
-            const Divider(color: line),
-            const SizedBox(height: 8),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              onTap: defaults,
-              leading: const Icon(Icons.open_in_new_rounded, color: light),
-              title: const Text('Open links in ReMedia'),
-              subtitle: const Text(
-                'Set up in Android settings',
-                style: TextStyle(color: muted),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 22),
+                child: AnimatedLake(),
               ),
-              trailing: const Icon(Icons.chevron_right, color: muted),
-            ),
-          ],
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Play a link',
+                    style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -.8,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Paste a link from YouTube, YouTube Music, Instagram or TikTok, or share it to ReMedia.',
+                    style: TextStyle(fontSize: 16, color: muted, height: 1.45),
+                  ),
+                  const SizedBox(height: 22),
+                  TextField(
+                    controller: field,
+                    onSubmitted: open,
+                    onChanged: (_) {
+                      if (error != null) setState(() => error = null);
+                    },
+                    autocorrect: false,
+                    keyboardType: TextInputType.url,
+                    textInputAction: TextInputAction.go,
+                    decoration: InputDecoration(
+                      hintText: 'Video or music link',
+                      hintStyle: const TextStyle(color: muted),
+                      errorText: error,
+                      filled: true,
+                      fillColor: surface,
+                      prefixIcon: const Icon(Icons.link, color: muted),
+                      suffixIcon: IconButton(
+                        tooltip: 'Paste link',
+                        icon: const Icon(
+                          Icons.content_paste_rounded,
+                          color: light,
+                          size: 21,
+                        ),
+                        onPressed: () async {
+                          final data = await Clipboard.getData('text/plain');
+                          if (mounted) {
+                            setState(() {
+                              field.text = data?.text?.trim() ?? '';
+                              error = field.text.isEmpty
+                                  ? 'Copy a video link first.'
+                                  : null;
+                            });
+                          }
+                        },
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(15),
+                        borderSide: const BorderSide(color: line),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () => open(field.text),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 25),
+                    label: const Text('Play'),
+                  ),
+                ],
+              ),
+              Column(
+                children: [
+                  const SizedBox(height: 20),
+                  const Divider(color: line),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    onTap: defaults,
+                    leading: const Icon(
+                      Icons.open_in_new_rounded,
+                      color: light,
+                    ),
+                    title: const Text('Open links in ReMedia'),
+                    subtitle: const Text(
+                      'Set up in Android settings',
+                      style: TextStyle(color: muted),
+                    ),
+                    trailing: const Icon(Icons.chevron_right, color: muted),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     ),
