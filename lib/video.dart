@@ -69,7 +69,7 @@ String? _parse(String text) {
         !RegExp(r'^[0-9]{15,22}$').hasMatch(path.last)) {
       return null;
     }
-    return 'https://www.tiktok.com/player/v1/${path.last}';
+    return 'https://www.tiktok.com/${path.join('/')}';
   }
   final music = uri.host == 'music.youtube.com';
   final list = uri.queryParameters['list'];

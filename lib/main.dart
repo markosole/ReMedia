@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'account_page.dart';
 import 'video.dart';
+import 'clip_viewer.dart';
 
 const blue = Color(0xff1479ff),
     light = Color(0xff65a9ff),
@@ -48,6 +49,9 @@ class _HomeState extends State<Home> {
   bool fullscreen = false, failed = false;
   int revision = 0;
   bool soundOff = true;
+  Map<Object?, Object?>? clip;
+  bool get isClip =>
+      video != null && !Uri.parse(video!).host.endsWith('youtube.com');
 
   @override
   void initState() {
@@ -60,6 +64,8 @@ class _HomeState extends State<Home> {
           open(call.arguments);
         case 'fullscreen':
           setState(() => fullscreen = call.arguments);
+        case 'clip':
+          if (isClip) setState(() => clip = call.arguments);
         case 'sound':
           setState(() => soundOff = call.arguments);
         case 'close':
@@ -87,6 +93,7 @@ class _HomeState extends State<Home> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       revision++;
+      clip = null;
       fullscreen = failed = false;
       source = text;
       video = videoUrl(text);
@@ -180,83 +187,96 @@ class _HomeState extends State<Home> {
       if (!popped) back();
     },
     child: Scaffold(
-      body: SafeArea(
-        child: video == null
-            ? home()
-            : Column(
-                children: [
-                  Offstage(
-                    offstage: fullscreen,
-                    child: Row(
+      body: isClip
+          ? ClipViewer(
+              key: ValueKey(revision),
+              url: video!,
+              state: clip,
+              muted: soundOff,
+              failed: failed,
+              close: back,
+              retry: () => open(source),
+              channel: bridge,
+            )
+          : SafeArea(
+              child: video == null
+                  ? home()
+                  : Column(
                       children: [
-                        IconButton(
-                          tooltip: 'Close video',
-                          onPressed: back,
-                          icon: const Icon(Icons.arrow_back),
-                        ),
-                        const Expanded(
-                          child: Text(
-                            'ReMedia',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: soundOff ? 'Unmute' : 'Mute',
-                          onPressed: () => bridge.invokeMethod('toggleMute'),
-                          icon: Icon(
-                            soundOff
-                                ? Icons.volume_off_outlined
-                                : Icons.volume_up_outlined,
-                          ),
-                        ),
-                        settingsButton,
-                        IconButton(
-                          tooltip: 'Reload',
-                          onPressed: () {
-                            open(source);
-                          },
-                          icon: const Icon(Icons.refresh),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        AndroidView(
-                          key: ValueKey(revision),
-                          viewType: 'video',
-                          creationParams: video,
-                          creationParamsCodec: const StandardMessageCodec(),
-                        ),
-                        if (failed)
-                          ColoredBox(
-                            color: surface,
-                            child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Text(
-                                    'Could not load this video. Check your connection.',
-                                  ),
-                                  TextButton(
-                                    onPressed: () => open(source),
-                                    child: const Text('Try again'),
-                                  ),
-                                ],
+                        Offstage(
+                          offstage: fullscreen,
+                          child: Row(
+                            children: [
+                              IconButton(
+                                tooltip: 'Close video',
+                                onPressed: back,
+                                icon: const Icon(Icons.arrow_back),
                               ),
-                            ),
+                              const Expanded(
+                                child: Text(
+                                  'ReMedia',
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: soundOff ? 'Unmute' : 'Mute',
+                                onPressed: () =>
+                                    bridge.invokeMethod('toggleMute'),
+                                icon: Icon(
+                                  soundOff
+                                      ? Icons.volume_off_outlined
+                                      : Icons.volume_up_outlined,
+                                ),
+                              ),
+                              settingsButton,
+                              IconButton(
+                                tooltip: 'Reload',
+                                onPressed: () {
+                                  open(source);
+                                },
+                                icon: const Icon(Icons.refresh),
+                              ),
+                            ],
                           ),
+                        ),
+                        Expanded(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              AndroidView(
+                                key: ValueKey(revision),
+                                viewType: 'video',
+                                creationParams: video,
+                                creationParamsCodec:
+                                    const StandardMessageCodec(),
+                              ),
+                              if (failed)
+                                ColoredBox(
+                                  color: surface,
+                                  child: Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Text(
+                                          'Could not load this video. Check your connection.',
+                                        ),
+                                        TextButton(
+                                          onPressed: () => open(source),
+                                          child: const Text('Try again'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-      ),
+            ),
     ),
   );
 
