@@ -1,0 +1,6 @@
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">#05070b</item>
+    </style>
+    <style name="NormalTheme" parent="LaunchTheme"/>
+</resources>

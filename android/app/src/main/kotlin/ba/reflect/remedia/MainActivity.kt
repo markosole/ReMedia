@@ -1,0 +1,229 @@
+package ba.reflect.remedia
+
+import android.content.Context
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.View
+import android.webkit.*
+import android.widget.FrameLayout
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+
+class MainActivity : FlutterActivity() {
+    private lateinit var channel: MethodChannel
+    private var player: Player? = null
+    private val preferences by lazy { getSharedPreferences("playback", MODE_PRIVATE) }
+    private var ready = false
+
+    private fun incoming(intent: Intent): String? = when (intent.action) {
+        Intent.ACTION_VIEW -> intent.dataString
+        Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+        else -> null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (ready) incoming(intent)?.let { channel.invokeMethod("open", it) }
+    }
+
+    override fun configureFlutterEngine(engine: FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "remedia")
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "muted" -> result.success(preferences.getBoolean("muted", true))
+                "setMuted" -> {
+                    preferences.edit().putBoolean("muted", call.arguments == true).apply()
+                    result.success(null)
+                }
+                "initial" -> { ready = true; result.success(incoming(intent)) }
+                "settings" -> {
+                    val uri = Uri.parse("package:$packageName")
+                    val action = if (Build.VERSION.SDK_INT >= 31)
+                        Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                    result.success(runCatching { startActivity(Intent(action, uri)) }.isSuccess)
+                }
+                "toggleMute" -> { player?.command("window.reMediaMute?.(!v.muted)"); result.success(null) }
+
+                "exitFullscreen" -> result.success(player?.exitFullscreen() == true)
+                else -> result.notImplemented()
+            }
+        }
+        engine.platformViewsController.registry.registerViewFactory("video",
+            object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                override fun create(context: Context, id: Int, args: Any?) =
+                    Player(context, args as String).also { player = it }
+            })
+    }
+
+    override fun onDestroy() {
+        player?.let { PlaybackService.detach(this, it) }
+        super.onDestroy()
+    }
+
+    private inner class Player(context: Context, url: String) : PlatformView, PlaybackService.Controller {
+        val frame = FrameLayout(context)
+        val web: WebView = object : WebView(context) {
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                super.onWindowVisibilityChanged(View.VISIBLE)
+            }
+        }
+        private val provider = when (Uri.parse(url).host?.substringAfter('.')) {
+            "instagram.com" -> "instagram.com"
+            "tiktok.com" -> "tiktok.com"
+            else -> "youtube.com"
+        }
+        private val hosts = when (provider) {
+            "instagram.com" -> setOf("www.instagram.com","instagram.com","m.instagram.com")
+            "tiktok.com" -> setOf("www.tiktok.com","vm.tiktok.com","vt.tiktok.com","m.tiktok.com","tiktok.com")
+            else -> setOf("m.youtube.com","www.youtube.com","music.youtube.com","youtube.com")
+        }
+        private val muted = preferences.getBoolean("muted",true)
+        private val script = assets.open(if (provider=="youtube.com") "player.js" else "social.js").bufferedReader().use { it.readText() }
+            .replace("DEFAULT_MUTED", muted.toString())
+        private fun loadTikTok(id: String) {
+            require(id.matches(Regex("[0-9]{15,22}")))
+            val page = assets.open("tiktok.html").bufferedReader().use { it.readText() }
+                .replace("VIDEO_ID", id).replace("DEFAULT_MUTED", muted.toString())
+            web.loadDataWithBaseURL("https://appassets.androidplatform.net/",page,"text/html","UTF-8",null)
+        }
+
+        private val blockedRequests = AtomicInteger()
+        private val handler = Handler(Looper.getMainLooper())
+        private var soundOff: Boolean? = null
+        private val poll = object : Runnable {
+            override fun run() {
+                if (player !== this@Player) return
+                web.evaluateJavascript("window.reMediaState?.()") { raw ->
+                    if (player === this@Player && raw != null && raw.startsWith("{")) {
+                        val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
+                        if (soundOff != data.optBoolean("muted")) {
+                            soundOff = data.optBoolean("muted")
+                            channel.invokeMethod("sound", soundOff)
+                        }
+                        data.put("requests", blockedRequests.get())
+                        if (data.optBoolean("ended")) PlaybackService.detach(applicationContext,this@Player)
+                        else PlaybackService.update(applicationContext,this@Player,data)
+                    }
+                }
+                handler.postDelayed(this, 750)
+            }
+        }
+
+        override fun command(js: String) {
+            web.evaluateJavascript("(()=>{const v=window.reMediaMedia?.();if(v){$js;}})()",null)
+        }
+
+        override fun close() {
+            command("v.pause()")
+            channel.invokeMethod("close", null)
+        }
+        private var fullscreen: WebChromeClient.CustomViewCallback? = null
+
+        fun exitFullscreen(): Boolean {
+            val callback = fullscreen ?: return false
+            fullscreen = null
+            frame.removeViewAt(1)
+            web.visibility = View.VISIBLE
+            callback.onCustomViewHidden()
+            if (player === this) channel.invokeMethod("fullscreen", false)
+            return true
+        }
+
+        init {
+            frame.addView(web, FrameLayout.LayoutParams(-1,-1))
+            web.setBackgroundColor(0xff05070b.toInt())
+            web.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                mediaPlaybackRequiresUserGesture = false
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(web,script,
+                    hosts.map { "https://$it" }.toSet())
+            }
+            web.webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                    if (fullscreen != null) return callback.onCustomViewHidden()
+                    fullscreen = callback
+                    web.visibility = View.INVISIBLE
+                    frame.addView(view, FrameLayout.LayoutParams(-1,-1))
+                    channel.invokeMethod("fullscreen", true)
+                }
+                override fun onHideCustomView() { exitFullscreen() }
+            }
+            web.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val uri = request.url
+                    val host = uri.host ?: return true
+                    if (uri.scheme != "https") return true
+                    if (!request.isForMainFrame) return false
+                    if (provider == "youtube.com") return !(host == "youtube.com" ||
+                        host.endsWith(".youtube.com") || host == "consent.google.com")
+                    if (host !in hosts) return true
+                    val path = uri.path.orEmpty()
+                    val id = when (provider) {
+                        "tiktok.com" -> Regex("^/@[a-zA-Z0-9._]+/video/([0-9]{15,22})/?$").matchEntire(path)
+                        else -> Regex("^/(?:[A-Za-z0-9._]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]{5,64})/?$").matchEntire(path)
+                    }?.groupValues?.get(1)
+                    if (id != null) {
+                        if (provider == "tiktok.com") loadTikTok(id)
+                        else view.loadUrl("https://www.instagram.com/p/$id/embed/")
+                        return true
+                    }
+                    return false
+                }
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val host = request.url.host.orEmpty()
+                    val path = request.url.path.orEmpty()
+                    val blocked = adHosts.any { host == it || host.endsWith(".$it") } ||
+                        (host.endsWith(".youtube.com") && adPaths.any { path.startsWith(it) })
+                    if (blocked) blockedRequests.incrementAndGet()
+                    return if (blocked) WebResourceResponse("text/plain","utf-8",204,"No Content",
+                        emptyMap(), "".byteInputStream()) else null
+                }
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (Uri.parse(url).host in hosts)
+                        view.evaluateJavascript(script, null)
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame && player === this@Player)
+                        channel.invokeMethod("failed", null)
+                }
+            }
+            player?.let { PlaybackService.detach(applicationContext, it) }
+            if (url.startsWith("https://www.tiktok.com/player/")) loadTikTok(Uri.parse(url).lastPathSegment!!)
+            else web.loadUrl(url)
+            handler.post(poll)
+        }
+        override fun getView(): View = frame
+        override fun dispose() {
+            handler.removeCallbacks(poll)
+            PlaybackService.detach(applicationContext, this)
+            if (player === this) player = null
+            exitFullscreen()
+            frame.removeAllViews()
+            web.destroy()
+        }
+    }
+
+    companion object {
+        private val adHosts = listOf("doubleclick.net","googlesyndication.com","googleadservices.com","googletagservices.com")
+        private val adPaths = listOf("/api/stats/ads","/pagead/","/get_midroll_info","/ptracking","/api/stats/atr")
+    }
+}

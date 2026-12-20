@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ba.reflect.remedia.filtercheck">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
+  <application android:testOnly="true" android:label="ReMedia filter check"/>
+  <instrumentation android:name=".Check" android:targetPackage="ba.reflect.remedia.filtercheck"/>
+</manifest>
