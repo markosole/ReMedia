@@ -1,6 +1,8 @@
 package ba.reflect.remedia
 
 import android.content.Context
+import android.content.pm.verify.domain.DomainVerificationManager
+import android.content.pm.verify.domain.DomainVerificationUserState
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import android.os.Handler
@@ -61,6 +63,18 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "initial" -> { ready = true; result.success(incoming(intent)) }
+                "linkHosts" -> {
+                    // Only inspect our own associations. Android owns the user's choices.
+                    val hosts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching {
+                        val state = getSystemService(DomainVerificationManager::class.java)
+                            ?.getDomainVerificationUserState(packageName) ?: return@runCatching null
+                        state.hostToStateMap.mapValues { (_, value) ->
+                            state.isLinkHandlingAllowed && (value == DomainVerificationUserState.DOMAIN_STATE_SELECTED ||
+                                value == DomainVerificationUserState.DOMAIN_STATE_VERIFIED)
+                        }
+                    }.getOrNull() else null
+                    result.success(hosts)
+                }
                 "settings" -> {
                     val uri = Uri.parse("package:$packageName")
                     val action = if (Build.VERSION.SDK_INT >= 31)

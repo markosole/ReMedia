@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'account_page.dart';
 import 'video.dart';
+import 'link_settings.dart';
 import 'animated_lake.dart';
 import 'clip_viewer.dart';
 
@@ -193,36 +194,10 @@ class _HomeState extends State<Home> {
     icon: const Icon(Icons.tune_rounded),
   );
 
-  Future<void> defaults() async {
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Open links in ReMedia'),
-        content: const Text(
-          'Choose “In the app” or enable “Open supported links”, then tap “Add link”.\n\nIf an address is greyed out, open the listed app’s “Open by default” settings. Choose “In your browser” or disable supported links there, then return to ReMedia to add the address.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Open settings'),
-          ),
-        ],
-      ),
-    );
-    if (go == true &&
-        await bridge.invokeMethod<bool>('settings') != true &&
-        mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Go to Settings, Apps, ReMedia, then Open by default.'),
-        ),
-      );
-    }
-  }
+  Future<void> defaults() => showDialog<void>(
+    context: context,
+    builder: (_) => const LinkSettings(channel: bridge),
+  );
 
   @override
   Widget build(BuildContext context) => PopScope(
