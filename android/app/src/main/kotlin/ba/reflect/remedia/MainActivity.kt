@@ -13,6 +13,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.WindowManager
 import android.view.View
 import android.webkit.*
 import android.widget.FrameLayout
@@ -81,6 +82,10 @@ class MainActivity : FlutterActivity() {
                         Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
                     result.success(runCatching { startActivity(Intent(action, uri)) }.isSuccess)
                 }
+                "youtubeHistory" -> {
+                    player?.showHistory()
+                    result.success(null)
+                }
                 "toggleMute" -> { player?.command("window.reMediaMute?.(!v.muted)"); result.success(null) }
 
                 "togglePlay" -> { player?.command("v.paused ? v.play() : v.pause()"); result.success(null) }
@@ -129,6 +134,35 @@ class MainActivity : FlutterActivity() {
             "tiktok.com" -> setOf("www.tiktok.com","vm.tiktok.com","vt.tiktok.com","m.tiktok.com","tiktok.com")
             else -> setOf("m.youtube.com","www.youtube.com","music.youtube.com","youtube.com")
         }
+        private val accountHosts = setOf("accounts.google.com", "accounts.youtube.com", "consent.google.com", "consent.youtube.com")
+        private var accountHost: String? = null
+
+        private fun showAccountHost(host: String?) {
+            if (player !== this || accountHost == host) return
+            accountHost = host
+            val secure = WindowManager.LayoutParams.FLAG_SECURE
+            if (host != null) {
+                window.addFlags(secure)
+                PlaybackService.detach(applicationContext,this)
+            } else {
+                window.clearFlags(secure)
+            }
+            channel.invokeMethod("accountHost",host)
+        }
+
+        fun showHistory() {
+            if (provider == "youtube.com" && accountHost == null) {
+                command("v.pause()")
+                PlaybackService.detach(applicationContext,this)
+                web.loadUrl("https://m.youtube.com/feed/history")
+            }
+        }
+
+        private fun canControlMedia(): Boolean {
+            if (provider != "youtube.com") return true
+            return accountHost == null && Uri.parse(web.url.orEmpty()).host in hosts
+        }
+
         private val muted = preferences.getBoolean("muted",true)
         private val script = assets.open(if (provider=="youtube.com") "player.js" else "social.js").bufferedReader().use { it.readText() }
             .replace("DEFAULT_MUTED", muted.toString())
@@ -188,8 +222,10 @@ class MainActivity : FlutterActivity() {
         private val poll = object : Runnable {
             override fun run() {
                 if (player !== this@Player) return
+                handler.postDelayed(this, if (provider == "youtube.com") 750L else 350L)
+                if (!canControlMedia()) return
                 web.evaluateJavascript("window.reMediaState?.()") { raw ->
-                    if (failed || player !== this@Player) return@evaluateJavascript
+                    if (failed || player !== this@Player || !canControlMedia()) return@evaluateJavascript
                     if (raw != null && raw.startsWith("{")) {
                         val data = runCatching { JSONObject(raw) }.getOrNull() ?: return@evaluateJavascript
                         if (soundOff != data.optBoolean("muted")) {
@@ -218,11 +254,11 @@ class MainActivity : FlutterActivity() {
                         else PlaybackService.update(applicationContext,this@Player,data)
                     } else clearWebsiteState()
                 }
-                handler.postDelayed(this, if (provider == "youtube.com") 750L else 350L)
             }
         }
 
         override fun command(js: String) {
+            if (!canControlMedia()) return
             web.evaluateJavascript("(()=>{const v=window.reMediaMedia?.();if(v){$js;}})()",null)
         }
 
@@ -278,8 +314,11 @@ class MainActivity : FlutterActivity() {
                     val host = uri.host ?: return true
                     if (uri.scheme != "https") return true
                     if (!request.isForMainFrame) return false
-                    if (provider == "youtube.com") return !(host == "youtube.com" ||
-                        host.endsWith(".youtube.com") || host == "consent.google.com")
+                    if (provider == "youtube.com") {
+                        if (uri.userInfo != null || uri.port !in setOf(-1, 443)) return true
+                        // Follow the website's own sign-in links using the standard WebView.
+                        return host !in hosts && host !in accountHosts
+                    }
                     if (host !in hosts) return true
                     val path = uri.path.orEmpty()
                     if (browser) return false
@@ -299,6 +338,16 @@ class MainActivity : FlutterActivity() {
                     return if (blocked) WebResourceResponse("text/plain","utf-8",204,"No Content",
                         emptyMap(), "".byteInputStream()) else null
                 }
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    if (provider != "youtube.com") return
+                    val host = Uri.parse(url).host
+                    if (host in accountHosts) showAccountHost(host)
+                }
+                override fun onPageCommitVisible(view: WebView, url: String) {
+                    if (provider == "youtube.com" && Uri.parse(url).host in hosts) {
+                        showAccountHost(null)
+                    }
+                }
                 override fun onPageFinished(view: WebView, url: String) {
                     if (Uri.parse(url).host in hosts)
                         view.evaluateJavascript(script, null)
@@ -307,7 +356,7 @@ class MainActivity : FlutterActivity() {
                     if (request.isForMainFrame) failure()
                 }
             }
-            player?.let { PlaybackService.detach(applicationContext, it) }
+            player?.let { it.showAccountHost(null); PlaybackService.detach(applicationContext, it) }
             if (provider != "tiktok.com" || browser || !loadTikTokEmbed(original.path.orEmpty())) {
                 web.loadUrl(if (provider=="instagram.com" && browser) original.toString() else url)
             }
@@ -318,6 +367,7 @@ class MainActivity : FlutterActivity() {
         override fun dispose() {
             handler.removeCallbacksAndMessages(null)
             PlaybackService.detach(applicationContext, this)
+            showAccountHost(null)
             if (player === this) player = null
             exitFullscreen()
             frame.removeAllViews()

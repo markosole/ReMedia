@@ -1,7 +1,7 @@
 name: remedia
 description: A lightweight Android player for shared video and music links.
 publish_to: none
-version: 1.5.0+6
+version: 1.5.1+7
 environment:
   sdk: ^3.14.0
 dependencies:

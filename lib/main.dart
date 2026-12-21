@@ -46,7 +46,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final field = TextEditingController();
-  String? video, error;
+  String? video, error, accountHost;
   String source = '';
   bool fullscreen = false, failed = false;
   int revision = 0;
@@ -66,6 +66,8 @@ class _HomeState extends State<Home> {
         case 'open':
           Navigator.of(context).popUntil((route) => route.isFirst);
           open(call.arguments);
+        case 'accountHost':
+          setState(() => accountHost = call.arguments);
         case 'fullscreen':
           setState(() => fullscreen = call.arguments);
         case 'profileWebsite':
@@ -107,6 +109,7 @@ class _HomeState extends State<Home> {
     setState(() {
       revision++;
       clip = null;
+      accountHost = null;
       fullscreen = failed = false;
       source = text;
       video = videoUrl(text);
@@ -232,33 +235,41 @@ class _HomeState extends State<Home> {
                                 onPressed: back,
                                 icon: const Icon(Icons.arrow_back),
                               ),
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  'ReMedia',
-                                  style: TextStyle(
+                                  accountHost ?? 'ReMedia',
+                                  style: const TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
                               ),
-                              IconButton(
-                                tooltip: soundOff ? 'Unmute' : 'Mute',
-                                onPressed: () =>
-                                    bridge.invokeMethod('toggleMute'),
-                                icon: Icon(
-                                  soundOff
-                                      ? Icons.volume_off_outlined
-                                      : Icons.volume_up_outlined,
+                              if (accountHost == null) ...[
+                                IconButton(
+                                  tooltip: 'YouTube history',
+                                  onPressed: () =>
+                                      bridge.invokeMethod('youtubeHistory'),
+                                  icon: const Icon(Icons.history),
                                 ),
-                              ),
-                              settingsButton,
-                              IconButton(
-                                tooltip: 'Reload',
-                                onPressed: () {
-                                  open(source);
-                                },
-                                icon: const Icon(Icons.refresh),
-                              ),
+                                IconButton(
+                                  tooltip: soundOff ? 'Unmute' : 'Mute',
+                                  onPressed: () =>
+                                      bridge.invokeMethod('toggleMute'),
+                                  icon: Icon(
+                                    soundOff
+                                        ? Icons.volume_off_outlined
+                                        : Icons.volume_up_outlined,
+                                  ),
+                                ),
+                                settingsButton,
+                                IconButton(
+                                  tooltip: 'Reload',
+                                  onPressed: () {
+                                    open(source);
+                                  },
+                                  icon: const Icon(Icons.refresh),
+                                ),
+                              ],
                             ],
                           ),
                         ),
