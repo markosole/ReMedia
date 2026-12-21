@@ -34,9 +34,19 @@
 **/*.pem
 **/*.der
 **/*.crt
-**/*.apk
 **/*.aab
 **/*.iml
 **/*.log
 **/*.txt
 **/*.md
+
+# Website sources and release downloads stay outside Git.
+/[Dd]ocs/
+**/*.[Aa][Pp][Kk]
+
+# Repository overview and Windows release tooling.
+!/README.md
+!/build-release.bat
+!/tool/
+/tool/*
+!/tool/build-release.ps1
