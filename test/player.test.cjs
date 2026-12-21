@@ -69,3 +69,21 @@ test('Classifies timed placements without treating every player ad as a pre-roll
   assert.equal(counts.breaks[0],180000);
   assert.equal(ctx.ytInitialPlayerResponse.playerAds,undefined);
 });
+
+test('Shorts controls follow playback and ignore a preloaded neighbour',()=>{
+  const {ctx,video,listeners}=page();
+  ctx.location.pathname='/shorts/k5Z7sFwFF7Q';
+  ctx.location.href='https://m.youtube.com'+ctx.location.pathname;
+  ctx.innerHeight=640;
+  video.paused=false;
+  video.getBoundingClientRect=()=>({width:320,top:0,bottom:640});
+  const other={paused:true,getBoundingClientRect:()=>({width:320,top:-640,bottom:0})};
+  ctx.document.querySelectorAll=()=>[other,video];
+  assert.equal(ctx.reMediaMedia(),video);
+  listeners.playing({target:video,type:'playing'});
+  assert.equal(video.muted,true);
+  video.paused=true;
+  assert.equal(ctx.reMediaMedia(),video);
+  other.paused=false;
+  assert.equal(ctx.reMediaMedia(),other);
+});

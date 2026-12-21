@@ -51,6 +51,7 @@ class _HomeState extends State<Home> {
   bool fullscreen = false, failed = false;
   int revision = 0;
   bool soundOff = true;
+  bool? youtubeSignedIn;
   final websites = {'TikTok': true, 'Instagram': false};
   bool browser = false;
   Map<Object?, Object?>? clip;
@@ -66,6 +67,8 @@ class _HomeState extends State<Home> {
         case 'open':
           Navigator.of(context).popUntil((route) => route.isFirst);
           open(call.arguments);
+        case 'youtubeSignedIn':
+          setState(() => youtubeSignedIn = call.arguments);
         case 'accountHost':
           setState(() => accountHost = call.arguments);
         case 'fullscreen':
@@ -89,6 +92,9 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> loadPreferences() async {
+    final signedIn = await bridge.invokeMethod<bool>('youtubeSignedIn');
+    if (!mounted) return;
+    if (signedIn != null) setState(() => youtubeSignedIn = signedIn);
     final saved = await bridge.invokeMapMethod<String, bool>('websites');
     if (!mounted) return;
     if (saved != null) websites.addAll(saved);
@@ -124,10 +130,17 @@ class _HomeState extends State<Home> {
     });
   }
 
-  Future<void> back() async {
+  Future<void> back({bool navigate = false}) async {
     if (await bridge.invokeMethod<bool>('exitFullscreen') == true || !mounted) {
       return;
     }
+    if (navigate &&
+        !isClip &&
+        accountHost == null &&
+        await bridge.invokeMethod<bool>('youtubeBack') == true) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       video = null;
       fullscreen = failed = false;
@@ -206,7 +219,7 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) => PopScope(
     canPop: video == null,
     onPopInvokedWithResult: (popped, result) {
-      if (!popped) back();
+      if (!popped) back(navigate: true);
     },
     child: Scaffold(
       body: isClip
@@ -417,6 +430,26 @@ class _HomeState extends State<Home> {
                     icon: const Icon(Icons.play_arrow_rounded, size: 25),
                     label: const Text('Play'),
                   ),
+                  if (youtubeSignedIn != false) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: line),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                      ),
+                      onPressed: () => open(youtubeHome),
+                      icon: const Icon(
+                        Icons.smart_display_rounded,
+                        color: Color(0xffff3649),
+                        size: 26,
+                      ),
+                      label: const Text('Browse YouTube'),
+                    ),
+                  ],
                 ],
               ),
               Column(

@@ -40,13 +40,24 @@
   const decode = Response.prototype.json;
   Response.prototype.json = function () { return decode.call(this).then(clean); };
 
-  const current = () => document.querySelector('video.html5-main-video') ||
-    document.querySelector('video:not([src=""])') || document.querySelector('audio');
+  function current() {
+    if (location.pathname?.startsWith('/shorts/')) {
+      const videos = Array.from(document.querySelectorAll('video'));
+      const active = videos.find(v => !v.paused && !v.ended);
+      if (active) return active;
+      return videos.find(v => {
+        const rect = v.getBoundingClientRect();
+        return rect.width && rect.top < innerHeight / 2 && rect.bottom > innerHeight / 2;
+      }) || null;
+    }
+    return document.querySelector('video.html5-main-video') ||
+      document.querySelector('video:not([src=""])') || document.querySelector('audio');
+  }
   let lastVideo, lastId, applied = false;
   function setDefault(event) {
     const video = event.target;
     if (!(video instanceof HTMLMediaElement) || video !== current()) return;
-    const id = new URL(location.href).searchParams.get('v');
+    const id = new URL(location.href).searchParams.get('v') || location.pathname;
     if (lastVideo !== video || id !== lastId) {
       lastVideo = video;
       lastId = id;

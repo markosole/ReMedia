@@ -82,6 +82,11 @@ class MainActivity : FlutterActivity() {
                         Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
                     result.success(runCatching { startActivity(Intent(action, uri)) }.isSuccess)
                 }
+                "youtubeSignedIn" -> {
+                    val age = System.currentTimeMillis() - preferences.getLong("youtubeChecked",0L)
+                    result.success(if (age in 0L..86400000L) preferences.getBoolean("youtubeSignedIn",false) else null)
+                }
+                "youtubeBack" -> result.success(player?.youtubeBack() == true)
                 "youtubeHistory" -> {
                     player?.showHistory()
                     result.success(null)
@@ -148,6 +153,27 @@ class MainActivity : FlutterActivity() {
                 window.clearFlags(secure)
             }
             channel.invokeMethod("accountHost",host)
+        }
+
+        fun youtubeBack(): Boolean {
+            if (provider != "youtube.com" || accountHost != null || !web.canGoBack()) return false
+            val history = web.copyBackForwardList()
+            val previous = history.getItemAtIndex(history.currentIndex - 1) ?: return false
+            if (Uri.parse(previous.url).host !in hosts) return false
+            web.goBack()
+            return true
+        }
+
+        // A short-lived UI hint only. Never read credentials, cookies or profile details.
+        private fun updateYouTubeHint() {
+            if (provider != "youtube.com" || !canControlMedia()) return
+            web.evaluateJavascript("window.ytcfg?.get?.('LOGGED_IN')") { value ->
+                if (player !== this || !canControlMedia()) return@evaluateJavascript
+                val signedIn = value?.toBooleanStrictOrNull() ?: return@evaluateJavascript
+                preferences.edit().putBoolean("youtubeSignedIn",signedIn)
+                    .putLong("youtubeChecked",System.currentTimeMillis()).apply()
+                channel.invokeMethod("youtubeSignedIn",signedIn)
+            }
         }
 
         fun showHistory() {
@@ -349,8 +375,10 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (Uri.parse(url).host in hosts)
+                    if (Uri.parse(url).host in hosts) {
                         view.evaluateJavascript(script, null)
+                        updateYouTubeHint()
+                    }
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) failure()

@@ -14,11 +14,23 @@ void main() {
     );
     expect(videoUrl('https://music.youtube.com/playlist?list=%26host'), isNull);
   });
+  test('Opens YouTube home and keeps the Shorts viewer', () {
+    expect(videoUrl('youtube.com'), youtubeHome);
+    expect(videoUrl('https://www.youtube.com/?feature=test'), youtubeHome);
+    expect(
+      videoUrl('https://www.youtube.com/shorts/$id?si=ref&t=5'),
+      'https://m.youtube.com/shorts/$id?t=5',
+    );
+    expect(
+      videoUrl('https://m.youtube.com/shorts/$id'),
+      'https://m.youtube.com/shorts/$id',
+    );
+    expect(videoUrl('https://www.youtube.com/shorts/no'), isNull);
+  });
   const url = 'https://m.youtube.com/watch?v=$id';
   for (final input in [
     'Watch this https://youtu.be/$id?si=abc',
     'youtube.com/live/$id',
-    'https://www.youtube.com/shorts/$id',
 
     'https://m.youtube.com/embed/$id',
     url,

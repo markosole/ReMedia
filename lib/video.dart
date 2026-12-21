@@ -1,3 +1,5 @@
+const youtubeHome = 'https://m.youtube.com/';
+
 /// Only forward video identifiers and playback position to the web player.
 String? videoUrl(String text) {
   try {
@@ -87,6 +89,7 @@ String? _parse(String text) {
     'music.youtube.com',
     'm.youtube.com',
   }.contains(uri.host)) {
+    if (!music && (uri.path.isEmpty || uri.path == '/')) return youtubeHome;
     if (uri.path == '/watch') {
       id = uri.queryParameters['v'];
     } else if (parts.length >= 2 &&
@@ -99,11 +102,19 @@ String? _parse(String text) {
       uri.queryParameters['t'] ??
       uri.queryParameters['start'] ??
       uri.fragment.replaceFirst('t=', '');
+  final hasTime =
+      time.isNotEmpty && RegExp(r'^(\d+h)?(\d+m)?(\d+s?)?$').hasMatch(time);
+  if (!music && uri.host != 'youtu.be' && parts.first == 'shorts') {
+    return Uri.https(
+      'm.youtube.com',
+      '/shorts/$id',
+      hasTime ? {'t': time} : null,
+    ).toString();
+  }
   return Uri.https(music ? uri.host : 'm.youtube.com', '/watch', {
     'v': id,
     if (music && validList) 'list': list,
-    if (time.isNotEmpty && RegExp(r'^(\d+h)?(\d+m)?(\d+s?)?$').hasMatch(time))
-      't': time,
+    if (hasTime) 't': time,
   }).toString();
 }
 
